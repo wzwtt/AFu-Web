@@ -247,7 +247,7 @@ is then clamped to the sex-specific physiological floor (3 % male, 8 % female) a
 When no valid impedance is available:
 
 $$
-\mathrm{BF} = 1.20 \mathrm{BMI} + 0.23 A - 10.8 S - 5.4,
+\mathrm{BF} = 1.20 \mathrm{BMI} + 0.23 A - 10.8 S - 5.4
 $$
 
 with $S = 1$ (male) / $S = 0$ (female) and $\mathrm{BMI} = W/H^{2}$ (SI units).
