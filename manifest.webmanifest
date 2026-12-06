@@ -1,0 +1,21 @@
+{
+  "name": "AFU 体脂秤 · 浏览器直连",
+  "short_name": "AFU Scale",
+  "description": "浏览器直连 AFU-WL 体脂秤：Web Bluetooth 称重与阻抗测量，本地保存记录，经快捷指令写入 Apple 健康。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f1f5f4",
+  "theme_color": "#0e7c7b",
+  "icons": [
+    {
+      "src": "assets/img/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
