@@ -213,27 +213,25 @@ Fat-free mass (FFM) is estimated by sex-specific, two-stage linear regression on
 **Male** — primary equation:
 
 $$
-\mathrm{FFM} = 9.33285 + 0.00066360\,H^{2} - 0.02117\,R + 0.62854\,W - 0.12380\,A,
+\mathrm{FFM} = 9.33285 + 0.00066360\,H^{2} - 0.02117\,R + 0.62854\,W - 0.12380\,A
 $$
 
-with the second-stage equation applied when the primary estimate implies body fat
+with the second-stage equation used when the primary estimate satisfies $100\,(W - \mathrm{FFM})/W \ge 20$ (i.e. 20 % fat):
 
 $$
-100\,\frac{W - \mathrm{FFM}}{W} \ge 20\ \text{(i.e. 20 \%)}:\qquad
-\mathrm{FFM} = 14.52435 + 0.00088580\,H^{2} - 0.02999\,R + 0.42688\,W - 0.07002\,A.
+\mathrm{FFM} = 14.52435 + 0.00088580\,H^{2} - 0.02999\,R + 0.42688\,W - 0.07002\,A
 $$
 
 **Female** — primary equation:
 
 $$
-\mathrm{FFM} = 10.43485 + 0.00064602\,H^{2} - 0.01397\,R + 0.42087\,W,
+\mathrm{FFM} = 10.43485 + 0.00064602\,H^{2} - 0.01397\,R + 0.42087\,W
 $$
 
-second stage when
+second stage when $100\,(W - \mathrm{FFM})/W \ge 30$ (i.e. 30 % fat):
 
 $$
-100\,\frac{W - \mathrm{FFM}}{W} \ge 30\ \text{(i.e. 30 \%)}:\qquad
-\mathrm{FFM} = 9.37938 + 0.00091186\,H^{2} - 0.01466\,R + 0.29990\,W - 0.07012\,A.
+\mathrm{FFM} = 9.37938 + 0.00091186\,H^{2} - 0.01466\,R + 0.29990\,W - 0.07012\,A
 $$
 
 where $H$ = stature (cm), $R$ = impedance (Ω), $W$ = mass (kg) and $A$ = age (years). The computed FFM is clamped to $[0.35\,W,\ 0.97\,W]$, and the body-fat percentage
@@ -256,7 +254,7 @@ with $S = 1$ (male) / $S = 0$ (female) and $\mathrm{BMI} = W/H^{2}$ (SI units).
 
 ### 4.3 Derived proportional model
 
-Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\operatorname{clamp}(100 - \mathrm{BF}\% - \text{bone}\%,\ 20,\ 95)$; water $\operatorname{clamp}(0.70\,(100 - \mathrm{BF}\%),\ 25,\ 80)$; protein $\operatorname{clamp}(0.238\,(100 - \mathrm{BF}\%),\ 5,\ 35)$; the respective absolute masses follow by multiplication with $W$.
+Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\mathrm{clamp}(100 - \mathrm{BF}\% - \mathrm{bone}\%,\ 20,\ 95)$; water $\mathrm{clamp}(0.70\,(100 - \mathrm{BF}\%),\ 25,\ 80)$; protein $\mathrm{clamp}(0.238\,(100 - \mathrm{BF}\%),\ 5,\ 35)$; the respective absolute masses follow by multiplication with $W$.
 
 ### 4.4 Provenance and validity caveats
 
