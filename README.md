@@ -167,7 +167,7 @@ The scale reports **two analogue-to-digital channels** whose physical semantics 
 - A single ADC ≥ 1500 is transformed by
 
 $$
-z = \frac{(\mathrm{adc} - 1000) + 10\,m\,(-0.4)}{0.6 \cdot 10},
+z = \frac{(\mathrm{adc} - 1000) + 10 m (-0.4)}{0.6 \cdot 10},
 $$
 
 where $m$ is the accompanying mass in kilograms.
@@ -213,31 +213,31 @@ Fat-free mass (FFM) is estimated by sex-specific, two-stage linear regression on
 **Male** — primary equation:
 
 $$
-\mathrm{FFM} = 9.33285 + 0.00066360\,H^{2} - 0.02117\,R + 0.62854\,W - 0.12380\,A
+\mathrm{FFM} = 9.33285 + 0.00066360 H^{2} - 0.02117 R + 0.62854 W - 0.12380 A
 $$
 
-with the second-stage equation used when the primary estimate satisfies $100\,(W - \mathrm{FFM})/W \ge 20$ (i.e. 20 % fat):
+with the second-stage equation used when the primary estimate satisfies $100 (W - \mathrm{FFM})/W \ge 20$ (i.e. 20 % fat):
 
 $$
-\mathrm{FFM} = 14.52435 + 0.00088580\,H^{2} - 0.02999\,R + 0.42688\,W - 0.07002\,A
+\mathrm{FFM} = 14.52435 + 0.00088580 H^{2} - 0.02999 R + 0.42688 W - 0.07002 A
 $$
 
 **Female** — primary equation:
 
 $$
-\mathrm{FFM} = 10.43485 + 0.00064602\,H^{2} - 0.01397\,R + 0.42087\,W
+\mathrm{FFM} = 10.43485 + 0.00064602 H^{2} - 0.01397 R + 0.42087 W
 $$
 
-second stage when $100\,(W - \mathrm{FFM})/W \ge 30$ (i.e. 30 % fat):
+second stage when $100 (W - \mathrm{FFM})/W \ge 30$ (i.e. 30 % fat):
 
 $$
-\mathrm{FFM} = 9.37938 + 0.00091186\,H^{2} - 0.01466\,R + 0.29990\,W - 0.07012\,A
+\mathrm{FFM} = 9.37938 + 0.00091186 H^{2} - 0.01466 R + 0.29990 W - 0.07012 A
 $$
 
-where $H$ = stature (cm), $R$ = impedance (Ω), $W$ = mass (kg) and $A$ = age (years). The computed FFM is clamped to $[0.35\,W,\ 0.97\,W]$, and the body-fat percentage
+where $H$ = stature (cm), $R$ = impedance (Ω), $W$ = mass (kg) and $A$ = age (years). The computed FFM is clamped to $[0.35 W,\ 0.97 W]$, and the body-fat percentage
 
 $$
-\mathrm{BF}\% = 100\,\frac{W - \mathrm{FFM}}{W}
+\mathrm{BF} = 100 \frac{W - \mathrm{FFM}}{W}
 $$
 
 is then clamped to the sex-specific physiological floor (3 % male, 8 % female) and 60 %.
@@ -247,14 +247,14 @@ is then clamped to the sex-specific physiological floor (3 % male, 8 % female) a
 When no valid impedance is available:
 
 $$
-\mathrm{BF}\% = 1.20\,\mathrm{BMI} + 0.23\,A - 10.8\,S - 5.4,
+\mathrm{BF} = 1.20 \mathrm{BMI} + 0.23 A - 10.8 S - 5.4,
 $$
 
 with $S = 1$ (male) / $S = 0$ (female) and $\mathrm{BMI} = W/H^{2}$ (SI units).
 
 ### 4.3 Derived proportional model
 
-Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\mathrm{clamp}(100 - \mathrm{BF}\% - \mathrm{bone}\%,\ 20,\ 95)$; water $\mathrm{clamp}(0.70\,(100 - \mathrm{BF}\%),\ 25,\ 80)$; protein $\mathrm{clamp}(0.238\,(100 - \mathrm{BF}\%),\ 5,\ 35)$; the respective absolute masses follow by multiplication with $W$.
+Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\mathrm{clamp}(100 - \mathrm{BF} - \mathrm{bone}, 20, 95)$; water $\mathrm{clamp}(0.70 (100 - \mathrm{BF}), 25, 80)$; protein $\mathrm{clamp}(0.238 (100 - \mathrm{BF}), 5, 35)$; the respective absolute masses follow by multiplication with $W$.
 
 ### 4.4 Provenance and validity caveats
 
