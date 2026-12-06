@@ -130,14 +130,23 @@ Wrapper-frame layout:
 | 8–9 | 2 | Auxiliary impedance, big-endian (`0x0000`/`0xFFFF` ⇒ not acquired) |
 | 18 | 1 | Opcode `0xD5` |
 
-Mass encoding (24-bit):
+Mass encoding (24-bit, big-endian triplet with an `0x68` base bias):
 
-```
-raw  = (b[3] − 0x68) · 65536 + b[4] · 256 + b[5]
-mass = raw / 1000   (kilograms)
-```
+$$
+\mathrm{raw} = (b_3 - \mathtt{0x68})\cdot 65536 + b_4\cdot 256 + b_5,
+\qquad
+m = \frac{\mathrm{raw}}{1000}\ \mathrm{kg}
+$$
 
-Worked example (from the Android reference README): bytes `AC 29 00 69 40 82 02 … 05 40 … D5` yield `(0x69−0x68)·65536 + 0x40·256 + 0x82 = 82050` → **82.05 kg**, status `0x02` (stable), impedance `0x0540` = **1344 Ω**. The client reproduces this decode exactly (verification case T1, §9).
+Worked example (from the Android reference README): bytes `AC 29 00 69 40 82 02 … 05 40 … D5` give
+
+$$
+(\mathtt{0x69} - \mathtt{0x68})\cdot 65536 + \mathtt{0x40}\cdot 256 + \mathtt{0x82} = 82050
+\quad\Rightarrow\quad
+m = 82.05\ \mathrm{kg},
+$$
+
+with status `0x02` (stable) and impedance $\mathtt{0x0540} = 1344\ \Omega$. The client reproduces this decode exactly (verification case T1, §9).
 
 Structural sanity checks guard against mis-parsing foreign frames that also use the `0xAC` magic (e.g. Yolanda-family scales): the mass high byte must lie in `0x68..0x6E` (the 0–400 kg gamut) and the status byte must not exceed `0x05`.
 
@@ -154,14 +163,16 @@ The scale reports **two analogue-to-digital channels** whose physical semantics 
 
 **ADC normalisation** (applied verbatim from WeighTrace's `AFUPacket.normalizeImpedances`):
 
-- If exactly five ADCs are present, they are reordered `[a₄, a₀, a₁, a₂, a₃]`.
-- A single ADC ≥ 1500 is transformed:
+- If exactly five ADCs are present, they are reordered to $[a_4, a_0, a_1, a_2, a_3]$.
+- A single ADC ≥ 1500 is transformed by
 
-```
-z = (((adc − 1000) + 10·mass·(−0.4)) / 0.6) / 10
-```
+$$
+z = \frac{(\mathrm{adc} - 1000) + 10\,m\,(-0.4)}{0.6 \cdot 10},
+$$
 
-Values outside `[100, 1500]` Ω are treated as unavailable; the `0x0000`/`0xFFFF` sentinels likewise indicate a failed acquisition (e.g. socks worn, electrodes not contacted).
+where $m$ is the accompanying mass in kilograms.
+
+Values outside $[100,\ 1500]\ \Omega$ are treated as unavailable; the `0x0000`/`0xFFFF` sentinels likewise indicate a failed acquisition (e.g. socks worn, electrodes not contacted).
 
 `0xD8` (historical measurements) and `0xDF` (settings) frames are recognised but not imported.
 
@@ -181,7 +192,7 @@ Empirically, the scale does not commence impedance measurement until the host wr
 | 13 | Sex (`0x01` male, `0x02` female) |
 | 14–17 | `00 00 00 03` |
 | 18 | `00` |
-| 19 | Checksum: `Σ bytes[2..18] mod 256` |
+| 19 | Checksum: $\left(\sum_{i=2}^{18} b_i\right) \bmod 256$ |
 
 The client sends this frame upon connection (and upon profile edits while connected).
 
@@ -199,37 +210,53 @@ The scale does not transmit body-composition quantities; it transmits mass and i
 
 Fat-free mass (FFM) is estimated by sex-specific, two-stage linear regression on stature-squared, resistance, mass, and age. The coefficient set below is that used by WeighTrace (`BodyAlgorithm.swift`), reproduced here in full for auditability:
 
-**Male:**
+**Male** — primary equation:
 
-```
-FFM = 9.33285 + 0.00066360·H² − 0.02117·R + 0.62854·W − 0.12380·A
-if 100·(W − FFM)/W ≥ 20 (initial estimate ≥ 20 % fat):
-FFM = 14.52435 + 0.00088580·H² − 0.02999·R + 0.42688·W − 0.07002·A
-```
+$$
+\mathrm{FFM} = 9.33285 + 0.00066360\,H^{2} - 0.02117\,R + 0.62854\,W - 0.12380\,A,
+$$
 
-**Female:**
+with the second-stage equation applied when the primary estimate implies body fat
 
-```
-FFM = 10.43485 + 0.00064602·H² − 0.01397·R + 0.42087·W
-if 100·(W − FFM)/W ≥ 30:
-FFM = 9.37938 + 0.00091186·H² − 0.01466·R + 0.29990·W − 0.07012·A
-```
+$$
+100\,\frac{W - \mathrm{FFM}}{W} \ge 20\ \text{(i.e. 20 \%)}:\qquad
+\mathrm{FFM} = 14.52435 + 0.00088580\,H^{2} - 0.02999\,R + 0.42688\,W - 0.07002\,A.
+$$
 
-where `H` = stature (cm), `R` = impedance (Ω), `W` = mass (kg), `A` = age (years). The computed FFM is clamped to `[0.35·W, 0.97·W]` and body-fat percentage follows as `100·(W − FFM)/W`, clamped to the sex-specific physiological floor (3 % male, 8 % female) and 60 %.
+**Female** — primary equation:
+
+$$
+\mathrm{FFM} = 10.43485 + 0.00064602\,H^{2} - 0.01397\,R + 0.42087\,W,
+$$
+
+second stage when
+
+$$
+100\,\frac{W - \mathrm{FFM}}{W} \ge 30\ \text{(i.e. 30 \%)}:\qquad
+\mathrm{FFM} = 9.37938 + 0.00091186\,H^{2} - 0.01466\,R + 0.29990\,W - 0.07012\,A.
+$$
+
+where $H$ = stature (cm), $R$ = impedance (Ω), $W$ = mass (kg) and $A$ = age (years). The computed FFM is clamped to $[0.35\,W,\ 0.97\,W]$, and the body-fat percentage
+
+$$
+\mathrm{BF}\% = 100\,\frac{W - \mathrm{FFM}}{W}
+$$
+
+is then clamped to the sex-specific physiological floor (3 % male, 8 % female) and 60 %.
 
 ### 4.2 Fallback estimator — Deurenberg et al. (1991)
 
 When no valid impedance is available:
 
-```
-BF% = 1.20·BMI + 0.23·A − 10.8·S − 5.4
-```
+$$
+\mathrm{BF}\% = 1.20\,\mathrm{BMI} + 0.23\,A - 10.8\,S - 5.4,
+$$
 
-with `S = 1` (male) / `0` (female), `BMI = W/H²` (SI).
+with $S = 1$ (male) / $S = 0$ (female) and $\mathrm{BMI} = W/H^{2}$ (SI units).
 
 ### 4.3 Derived proportional model
 
-Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage `clamp(100 − BF% − bone%, 20, 95)`; water `clamp(0.70·(100 − BF%), 25, 80)`; protein `clamp(0.238·(100 − BF%), 5, 35)`; and the respective absolute masses follow by multiplication with `W`.
+Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\operatorname{clamp}(100 - \mathrm{BF}\% - \text{bone}\%,\ 20,\ 95)$; water $\operatorname{clamp}(0.70\,(100 - \mathrm{BF}\%),\ 25,\ 80)$; protein $\operatorname{clamp}(0.238\,(100 - \mathrm{BF}\%),\ 5,\ 35)$; the respective absolute masses follow by multiplication with $W$.
 
 ### 4.4 Provenance and validity caveats
 
@@ -287,7 +314,7 @@ Ten cases were executed against `assets/js/protocol.js` in a live browser:
 | T1 | README sample frame `AC 29 00 69 40 82 02 … 05 40 … D5` | 82.05 kg, stable, 1344 Ω | ✔ |
 | T2 | Legacy bare `D5` frame | 70.00 kg, unstable | ✔ |
 | T3 | Offset short frame (0xAC at offset 1) | 70.00 kg, stable, 500 Ω | ✔ |
-| T4 | `D0` profile command, H=170, A=36, male | 20 bytes; checksum = Σ[2..18] mod 256; correct field placement | ✔ |
+| T4 | `D0` profile command, H=170, A=36, male | 20 bytes; $\left(\sum_{i=2}^{18} b_i\right) \bmod 256$ checksum correct; field placement correct | ✔ |
 | T5 | 5-ADC normalisation `[300,310,320,330,480]` | reordered `[480,300,310,320,330]` | ✔ |
 | T6 | Single high ADC 2500 at 70 kg | 203.33 Ω | ✔ |
 | T7 | Deurenberg fallback (F, 55 kg, 160 cm, 30 y) | BMI 21.5, BF% 27.3 | ✔ |
