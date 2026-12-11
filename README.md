@@ -8,7 +8,7 @@
 
 ## Abstract
 
-*AFu-Web* is a static, single-page web application that communicates directly with the Ant Afu (蚂蚁阿福) `AFU-WL` series body-composition scale over Bluetooth Low Energy (BLE) using the W3C **Web Bluetooth API**, without the vendor's proprietary mobile application, without any vendor account, and without any server-side component. The application acquires the measured body mass and bioelectrical impedance from the scale's undocumented GATT service, derives a set of body-composition estimates from published bioelectrical-impedance-analysis (BIA) regression equations, persists measurements in the browser's local storage, and offers an interoperable pathway for ingesting the resulting records into **Apple Health** by way of the iOS **Shortcuts** automation mechanism — thereby avoiding the App Store distribution channel entirely. This document describes the reverse-engineered link-layer protocol, the numerical algorithms and their provenance, the data model, the verification methodology, and the limitations of the system.
+*AFu-Web* is a static, single-page web application that communicates directly with the Ant Afu (蚂蚁阿福) `AFU-WL` series body-composition scale over Bluetooth Low Energy (BLE) using the W3C **Web Bluetooth API**, without the vendor's proprietary mobile application, without any vendor account, and without any server-side component. The application acquires the measured body mass and bioelectrical impedance from the scale's undocumented GATT service, derives body composition using the vendor-aligned firmware regression formulas (independently validated against the scale's own display), persists measurements in the browser's local storage, and offers an interoperable pathway for ingesting the resulting records into **Apple Health** by way of the iOS **Shortcuts** automation mechanism — thereby avoiding the App Store distribution channel entirely. This document describes the reverse-engineered link-layer protocol, the numerical algorithms and their provenance, the data model, the verification methodology, and the limitations of the system.
 
 ---
 
@@ -40,7 +40,7 @@ flowchart LR
   subgraph Browser["Static SPA (single origin, HTTPS)"]
     LINK["ble.js — ScaleLink\ngatt.connect / subscribe"]
     PARSER["protocol.js — frame parser & codec"]
-    BIA["bia.js — Segal 1988 / Deurenberg 1991"]
+    BIA["bia.js — vendor firmware formulas (xiaomi_s400_fw)\n+ Segal 1988 / Deurenberg 1991 references"]
     APP["app.js — state, UI, persistence"]
     LS[("localStorage")]
     I18N["i18n.js — zh-Hans / zh-Hant / en"]
@@ -68,7 +68,7 @@ flowchart LR
 | `index.html` | Semantic document structure; card-based layout; ARIA landmarks |
 | `assets/css/style.css` | Design system: CSS custom properties, light/dark themes, responsive grid (`minmax(0,1fr)` tracks), `prefers-reduced-motion` handling |
 | `assets/js/protocol.js` | Byte-level codec: frame parsing (three tolerated frame shapes), ADC normalization, `D0` profile-command encoder, simulation encoders |
-| `assets/js/bia.js` | Body-composition estimation (Segal 1988 primary, Deurenberg 1991 fallback) |
+| `assets/js/bia.js` | Body-composition estimation: vendor-aligned firmware regressions (`xiaomi_s400_fw`, §4.1) with Segal 1988 / Deurenberg 1991 retained as per-record literature references |
 | `assets/js/ble.js` | `ScaleLink` class: device selection, GATT connection, notification subscription, characteristic writes |
 | `assets/js/app.js` | Application state, measurement state machine, persistence, rendering, sharing, export |
 | `assets/js/i18n.js` | Three-locale dictionary with automatic language negotiation |
@@ -159,7 +159,7 @@ Structural sanity checks guard against mis-parsing foreign frames that also use 
 | 9–12 | 4 | Accompanying encoded mass (32-bit, & `0x3FFFF`, /1000) |
 | 18 | 1 | Opcode `0xD6` |
 
-The scale reports **two analogue-to-digital channels** whose physical semantics (electrode pair, frequency) are *not confirmed*. Following WeighTrace, both are retained, neither is privileged, and the first value falling within the physiological window 100–1500 Ω is selected for estimation.
+The scale reports **two analogue-to-digital channels** per `0xD6` packet. Field evidence (§9.2) supports their interpretation as a **dual-frequency pair**: the verified unit reports 465 Ω and 415 Ω concurrently, satisfying the BIA invariant $Z(50\,\mathrm{kHz}) > Z(250\,\mathrm{kHz})$, and the vendor firmware equations consume exactly such a pair. The client therefore maps the larger valid value to $Z_{50}$ and the smaller to $Z_{250}$; values outside the physiological window 100–1500 Ω are discarded. A five-ADC packet (other firmware revisions) is first normalised with the WeighTrace reordering before this mapping.
 
 **ADC normalisation** (applied verbatim from WeighTrace's `AFUPacket.normalizeImpedances`):
 
@@ -200,65 +200,59 @@ The client sends this frame upon connection (and upon profile edits while connec
 
 ### 3.7 Measurement state machine
 
-The client maintains a five-stage progression (rendered as the UI "stage rail"): `idle → connecting → connected → measuring → stable`. A measurement is finalised when a stable weight (`0x02`) co-occurs with a valid impedance (D6); if no D6 arrives within 4 s of stabilisation (e.g. socks worn), the measurement is saved with the impedance-free fallback estimation. Step-off (`mass < 1 kg`) resets the session and re-arms saving.
+The client maintains a five-stage progression (rendered as the UI "stage rail"): `idle → connecting → connected → measuring → stable`. A measurement is finalised when a stable weight (`0x02`) co-occurs with a valid impedance (D6); if no D6 arrives within 8 s of stabilisation (e.g. socks worn), the measurement is saved with the impedance-free fallback estimation and an explicit notice. Step-off (`mass < 1 kg`) resets the session and re-arms saving.
 
 ## 4. Body-composition estimation
 
-The scale does not transmit body-composition quantities; it transmits mass and impedance. All body-composition figures produced by this client are **estimates from published regression equations** and are labelled as such in the UI.
+The scale does not transmit body-composition quantities; it transmits mass and a pair of impedance channels. The estimation layer therefore had to be chosen deliberately, and its history is instructive: an initial implementation built on literature equations (Segal 1988) exhibited a systematic −6.9-point bias against the scale's own display on real hardware (§4.3), which prompted a survey of community implementations and a switch to the vendor-aligned firmware formulas described below.
 
-### 4.1 Primary estimator — Segal et al. (1988)
+### 4.1 Primary estimator — vendor-aligned firmware formulas (`xiaomi_s400_fw`)
 
-Fat-free mass (FFM) is estimated by sex-specific, two-stage linear regression on stature-squared, resistance, mass, and age. The coefficient set below is that used by WeighTrace (`BodyAlgorithm.swift`), reproduced here in full for auditability:
+The `0xD6` packets of this scale carry **two ADC channels**; on the verified unit they read 465 Ω and 415 Ω for the same weighing, satisfying the dual-frequency BIA invariant $Z(50\,\mathrm{kHz}) > Z(250\,\mathrm{kHz})$. The client maps the larger value to $Z_{50}$ and the smaller to $Z_{250}$ automatically.
 
-**Male** — primary equation:
-
-$$
-\mathrm{FFM} = 9.33285 + 0.00066360 H^{2} - 0.02117 R + 0.62854 W - 0.12380 A
-$$
-
-with the second-stage equation used when the primary estimate satisfies $100 (W - \mathrm{FFM})/W \ge 20$ (i.e. 20 % fat):
+Body fat uses a linear regression on $Z_{50}$ only:
 
 $$
-\mathrm{FFM} = 14.52435 + 0.00088580 H^{2} - 0.02999 R + 0.42688 W - 0.07002 A
+\mathrm{BF} = 100 \, \frac{c_H H + c_W W + c_A A + c_Z Z_{50} + c_0}{W}, \quad \mathrm{clamped \; to \;} [3, 55]
 $$
 
-**Female** — primary equation:
+| Sex | $c_H$ | $c_W$ | $c_A$ | $c_Z$ | $c_0$ |
+| --- | --- | --- | --- | --- | --- |
+| Male | −0.3315 | 0.6216 | 0.0183 | 0.0085 | 22.554 |
+| Female | −0.3332 | 0.7509 | 0.0196 | 0.0072 | 22.7193 |
 
-$$
-\mathrm{FFM} = 10.43485 + 0.00064602 H^{2} - 0.01397 R + 0.42087 W
-$$
+Lean mass is the complement of the rounded fat mass; water, protein, bone, and muscle follow the firmware's compartment regressions on both impedances ($H$, $W$, $Z_{50}$, $Z_{250}$, and their square roots, nine coefficients each; see `assets/js/bia.js`), with the firmware's exact rounding and clamping chain:
 
-second stage when $100 (W - \mathrm{FFM})/W \ge 30$ (i.e. 30 % fat):
+- water% ← regression, clamped to 20–85 % and re-massed;
+- protein% ← residual of lean mass after solids and water, clamped to 5–32 %;
+- bone mass ← regression, reported as 0 below 0.3 kg, clamped to 5 kg;
+- muscle mass = lean − bone, clamped to [7, 141.5].
 
-$$
-\mathrm{FFM} = 9.37938 + 0.00091186 H^{2} - 0.01466 R + 0.29990 W - 0.07012 A
-$$
+**Provenance.** The coefficients were reverse-engineered by **RX14** from the Xiaomi Body Composition Scale S400 firmware image and contributed under Apache-2.0 in [dckiller51/bodymiscale#474](https://github.com/dckiller51/bodymiscale/issues/474) (`metrics/xiaomi_home.py`); bodymiscale validates them against ten real S400 weighings with exact per-metric reproduction of the Xiaomi Home app. The present client reproduces them under GPL-3.0 with the Apache-2.0 notice preserved in `assets/js/bia.js`.
 
-where $H$ = stature (cm), $R$ = impedance (Ω), $W$ = mass (kg) and $A$ = age (years). The computed FFM is clamped to $[0.35 W,\ 0.97 W]$, and the body-fat percentage
+**Independent field validation on this project's hardware.** A real weighing of the `AFU-WL-TZ-A1` (H = 177 cm, W = 79.8 kg, A = 24, male, $Z_{50}$ = 465 Ω, $Z_{250}$ = 415 Ω — captured in an FFB2 raw dump) yields 22.4 % by these formulas, matching the scale's own display of 22.4 % exactly. The firmware-sourced algorithm is thereby confirmed to be shared (or coefficient-identical) across these OEM platforms.
 
-$$
-\mathrm{BF} = 100 \frac{W - \mathrm{FFM}}{W}
-$$
+### 4.2 Literature reference values — Segal (1988) and Deurenberg (1991)
 
-is then clamped to the sex-specific physiological floor (3 % male, 8 % female) and 60 %.
+Published equations remain computed for every record and are stored alongside the primary values for transparency:
 
-### 4.2 Fallback estimator — Deurenberg et al. (1991)
+- **Segal et al. (1988)**, with impedance — sex-specific two-stage FFM regression (coefficients as used by WeighTrace's `BodyAlgorithm.swift`):
 
-When no valid impedance is available:
+  Male: $\mathrm{FFM} = 9.33285 + 0.00066360 H^{2} - 0.02117 R + 0.62854 W - 0.12380 A$, second stage $\mathrm{FFM} = 14.52435 + 0.00088580 H^{2} - 0.02999 R + 0.42688 W - 0.07002 A$ when the primary estimate implies $\ge$ 20 % fat.
 
-$$
-\mathrm{BF} = 1.20 \mathrm{BMI} + 0.23 A - 10.8 S - 5.4
-$$
+  Female: $\mathrm{FFM} = 10.43485 + 0.00064602 H^{2} - 0.01397 R + 0.42087 W$, second stage $\mathrm{FFM} = 9.37938 + 0.00091186 H^{2} - 0.01466 R + 0.29990 W - 0.07012 A$ at $\ge$ 30 % fat.
 
-with $S = 1$ (male) / $S = 0$ (female) and $\mathrm{BMI} = W/H^{2}$ (SI units).
+- **Deurenberg et al. (1991)**, without impedance (socks; fallback): $\mathrm{BF} = 1.20 \mathrm{BMI} + 0.23 A - 10.8 S - 5.4$, $S = 1$ male / $0$ female.
 
-### 4.3 Derived proportional model
+When no valid impedance exists, the Deurenberg value (with the WeighTrace proportional model for the derived metrics) is the only result and the record is labelled accordingly.
 
-Remaining metrics follow the fixed proportional decomposition used by WeighTrace, which is a **crude heuristic model, not an independent measurement**: bone-mass percentage 4.5 % (male) / 4.0 % (female); muscle percentage $\mathrm{clamp}(100 - \mathrm{BF} - \mathrm{bone}, 20, 95)$; water $\mathrm{clamp}(0.70 (100 - \mathrm{BF}), 25, 80)$; protein $\mathrm{clamp}(0.238 (100 - \mathrm{BF}), 5, 35)$; the respective absolute masses follow by multiplication with $W$.
+### 4.3 Why literature equations do not match the scale display
 
-### 4.4 Provenance and validity caveats
+The Segal equations were derived for **hand-to-foot tetrapolar** measurements on a 1988 adult population; this hardware is **foot-to-foot bipolar**, a geometry in which the measured resistance represents a different current path and population calibration. On the field-validation data point above, Segal yields 15.5 % against the scale's 22.4 % — a −6.9-point systematic offset. Worse, Segal's two-stage structure exhibits a discontinuity (at the 20 % switch-over the estimate jumps upward), leaving 22.4 % mathematically unreachable by impedance adjustment alone. Matching a foot-to-foot scale therefore requires foot-to-foot-calibrated regressions — which is precisely what the firmware formulas of §4.1 are. The literature values are retained as reference output (`refBodyFat`, `refAlgorithm` in every record) precisely so that this discrepancy stays visible and auditable rather than hidden.
 
-The Segal equations were cross-validated on an adult population (1988); estimates for children, adolescents, athletes, and the elderly deviate systematically. The Deurenberg formula has a standard error of roughly 4–5 body-fat percentage points against reference methods. The proportional model is not regression-derived at all. All outputs are therefore annotated in the interface with their estimator version (`segal_1988` / `deurenberg_1991`), persisted per record, and explicitly disclaimed as non-medical.
+### 4.4 Validity caveats
+
+The firmware formulas are an empirical vendor regression, not a clinical measurement; they reproduce the vendor's *intent* (including its errors) rather than a four-compartment ground truth. Segal/Deurenberg carry their own population-validity limits (children, athletes, the elderly). All outputs are annotated per record with `algorithm` (`xiaomi_s400_fw` / `segal_1988` / `deurenberg_1991`) and explicitly disclaimed as non-medical.
 
 ## 5. Data management and privacy
 
@@ -268,12 +262,13 @@ Records are stored under `localStorage` key `afu.history.v1` with the schema:
 {
   "id": "1796540369493-s5phj6",   // epoch-unique string
   "date": "2026-12-06T06:59:29.493Z",
-  "weight": 67.4, "impedance": 500,
-  "bmi": 23.3, "bodyFat": 17.2, "leanMass": 55.8,
-  "muscleMass": 52.8, "boneMass": 3.0,
-  "waterPercent": 58.0, "proteinPercent": 19.7,
-  "algorithm": "segal_1988",
-  "adcIndex": 0, "rawAdcs": [500]
+  "weight": 67.4, "impedance": 500, "z50": 500, "z250": 460,
+  "bmi": 23.3, "bodyFat": 19.3, "leanMass": 54.4,
+  "muscleMass": 51.6, "boneMass": 2.8,
+  "waterPercent": 55.0, "proteinPercent": 20.6,
+  "algorithm": "xiaomi_s400_fw",
+  "refBodyFat": 17.2, "refAlgorithm": "segal_1988",
+  "rawAdcs": [500, 460]
 }
 ```
 
@@ -301,11 +296,11 @@ The site is deployed via **GitHub Pages** under the custom domain **`afu.wcy.one
 
 ## 9. Verification
 
-No physical instrument was available during development; accordingly, verification was performed in two layers, and the absence of hardware validation is disclosed rather than concealed.
+Verification was performed in three layers: byte-level protocol conformance, algorithm cross-validation against an independent Python transcription of the upstream firmware formulas, and — after instrument access — a **field validation against the scale's own display** using a captured FFB2 raw dump.
 
 ### 9.1 Protocol conformance cases
 
-Ten cases were executed against `assets/js/protocol.js` in a live browser:
+Twelve cases were executed against `assets/js/protocol.js` in a live browser:
 
 | # | Case | Expectation | Result |
 | --- | --- | --- | --- |
@@ -319,26 +314,32 @@ Ten cases were executed against `assets/js/protocol.js` in a live browser:
 | T8 | Segal female (55 kg, 160 cm, 480 Ω, 30 y) | BF% 21.1, lean 43.4 kg | ✔ |
 | T9 | Foreign `0xAC` frame, mass high byte `0xDA` | rejected | ✔ |
 | T10 | Socks-worn frame, impedance `0x0000` | impedance = null | ✔ |
+| T11 | Field-captured stable `D5` frame `AC 29 80 69 37 B8 02 …` | 79.8 kg, stable; bytes 8–9 (`0x0540`, constant even at 0 kg) ignored for estimation | ✔ |
+| T12 | Field-captured `D6` frame `AC 29 02 00 01 D1 01 9F 01 80 69 37 B8 …` | two ADCs 465/415 Ω; accompanying weight 79.8 kg decoded from bytes 10–12 | ✔ |
 
-### 9.2 Simulated end-to-end
+### 9.2 Algorithm cross-validation
 
-A synthetic measurement (four D5 weight frames emulating step-on fluctuations and stabilisation at 67.4 kg, followed by a D6 frame carrying a 500 Ω ADC) was injected through the production packet path. The full pipeline — parse → estimate → persist → render (readout, metric grid, history table, sparkline, per-record share links) — completed with **zero console errors or warnings** across desktop (1280 px) and mobile (390 px) viewports, three locales, and dark/light themes. The `D0` encoder's checksum was verified independently.
+The `xiaomi_s400_fw` implementation in `assets/js/bia.js` was cross-checked value-by-value against an independent Python transcription of `xiaomi_home.py` (same coefficients, same rounding/clamping chain). On the field-captured data point (H=177, W=79.8, A=24, male, $Z_{50}$=465, $Z_{250}$=415) both produce: body fat **22.4 %** (matching the scale display exactly), lean 61.9 kg, muscle 58.5 kg, bone 3.4 kg, water 56.9 %, protein 15.5 %. Edge cases agree likewise: single-ADC input ($Z_{250}:=Z_{50}$; body fat unchanged since it consumes $Z_{50}$ only), female branch, and the impedance-free Deurenberg fallback.
 
-### 9.3 Outstanding hardware validation
+### 9.3 Simulated end-to-end
 
-The following remain unverified pending instrument access: (i) byte-level fidelity of `FFB2` notifications against production firmware; (ii) `FFB1` write acceptance and the impedance-measurement trigger; (iii) BLE chooser filtering against live advertisements; (iv) the Shortcuts write path on a physical iOS device. The in-app debug log (`0xAC`-frame hex dump) is provided to support field comparison against the reference implementations.
+A synthetic measurement (four D5 weight frames emulating step-on fluctuations and stabilisation at 67.4 kg, followed by a dual-frequency D6 frame carrying 500/460 Ω) was injected through the production packet path. The full pipeline — parse → estimate → persist (including `z50`/`z250`/`refBodyFat` fields) → render (readout, metric grid with firmware-formula annotation, history table, sparkline, per-record share links) — completed with **zero console errors or warnings**.
+
+### 9.4 Remaining hardware validation
+
+The field dump validated the D5/D6 byte layout and the primary estimator end-to-end. Still unverified: (i) whether the four reserved bytes (13–16) of `D8` history frames ever carry vendor-computed metrics after a completed session (the captured session ended before this could be observed; a longer post-weigh-in capture would settle it); (ii) `FFB1`/D0 acceptance on other firmware revisions; (iii) the Shortcuts write path on a physical iOS device. The in-app raw-BLE dump (§5) supports such field captures.
 
 ## 10. Limitations
 
 1. **Model specificity.** The protocol facts were established for `AFU-WL-TZ-A1` (category 2, subtype 7). Other Afu/Wolai/Fitdays/Icomon hardware may share the `0xAC` framing yet differ in field semantics; the parser's sanity checks reject, rather than misinterpret, such frames.
-2. **Estimator validity.** See §4.4; outputs are not medical measurements and are not comparable to vendor-application values, which may use different or proprietary equations.
+2. **Estimator validity.** See §4.4; outputs are not medical measurements. The primary estimator reproduces the vendor's own empirical regression — including its calibration population's biases — rather than a clinical ground truth; literature reference values are stored alongside each record for transparency.
 3. **iOS browser dependency.** On iOS the client requires a third-party Web-BLE browser; Safari does not implement Web Bluetooth.
 4. **Single-connection constraint.** BLE peripherals of this class serve one central at a time; vendor applications and other clients must be disconnected before weighing.
 5. **No background operation.** The page must remain foreground during measurement; this is inherent to the web platform's BLE permission model.
 
 ## 11. License
 
-This project is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)). The GPL choice is deliberate: the body-composition algorithm (§4) is a port of `BodyAlgorithm.swift` from [`Xuan-lprk/WeighTrace`](https://github.com/Xuan-lprk/WeighTrace), a GPL-3.0 work, and this derivative therefore distributes under the same copyleft terms. The protocol knowledge it builds upon is credited to both reference projects; this repository is an independent implementation and is affiliated with neither the vendors nor those projects.
+This project is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)). Two derivation relationships drive this choice: (i) the literature reference values (§4.2) are a port of `BodyAlgorithm.swift` from [`Xuan-lprk/WeighTrace`](https://github.com/Xuan-lprk/WeighTrace), a GPL-3.0 work; (ii) the primary estimator (§4.1) is an Apache-2.0 contribution (RX14, via [dckiller51/bodymiscale#474](https://github.com/dckiller51/bodymiscale/issues/474)), which GPL-3.0 can incorporate with the upstream notice preserved in `assets/js/bia.js`. The protocol knowledge is credited to the community projects cited throughout; this repository is an independent implementation affiliated with none of them.
 
 ## 12. References
 
@@ -347,6 +348,9 @@ This project is licensed under the **GNU General Public License v3.0** ([LICENSE
 3. W3C. *Web Bluetooth API* (draft community group report). https://webbluetoothcg.github.io/web-bluetooth/
 4. maoziban. *smart-body-scale-android* (Android reference implementation). https://github.com/maoziban/smart-body-scale-android
 5. Xuan-lprk. *WeighTrace* (iOS/macOS reference implementation and protocol notes). https://github.com/Xuan-lprk/WeighTrace
+6. RX14 (via dckiller51). *Xiaomi S400 firmware body-composition formulas*, reverse-engineered from the OTA firmware image, Apache-2.0. https://github.com/dckiller51/bodymiscale/issues/474
+7. dckiller51. *bodymiscale* (Home Assistant integration; host of the S400 firmware formulas and multi-engine comparison). https://github.com/dckiller51/bodymiscale
+8. Janssen I, Heymsfield SB, Wang ZM, Ross R. *Skeletal muscle mass and distribution in 468 men and women aged 18–88 yr.* J Appl Physiol. 2000;89(1):81–88. PMID 10904005.
 
 ---
 

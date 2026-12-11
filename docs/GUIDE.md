@@ -74,8 +74,9 @@ python -m http.server 8000
 ## 五、协议与口径说明
 
 - 已验证型号：**AFU-WL-TZ-A1**（category=2，subtype=7）。GATT 服务 `FFB0`，通知特征 `FFB2`，写入特征 `FFB1`（下发 D0 用户资料后秤才会测阻抗）。
-- 体重与阻抗来自秤；体脂率、去脂体重等为 **Segal 1988 / Deurenberg 1991 公式估算**，不用于医疗判断，与厂商 App 数值未必一致。
+- 体重与双频阻抗（Z50/Z250）来自秤；体脂率等指标采用**厂商固件公式**（与小米 S400 固件逆向系数同源，经实秤对拍与秤面显示一致），Segal 1988 / Deurenberg 1991 仅作为文献参考值随记录保存。估算值不用于医疗判断。
 - 协议参考（社区逆向，无官方规格）：
   - https://github.com/maoziban/smart-body-scale-android
   - https://github.com/Xuan-lprk/WeighTrace
+- 固件公式来源（Apache-2.0，RX14 逆向）：https://github.com/dckiller51/bodymiscale/issues/474
 - 数据只存浏览器 localStorage，无任何上传。

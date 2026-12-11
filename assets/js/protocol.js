@@ -64,9 +64,20 @@
     return out;
   }
 
-  /** 0xAC 包装帧 D6 包内伴随的体重（raw[9..12] 32 位大端 & 0x3FFFF / 1000）。 */
+  /** 0xAC 包装帧 D6 包内伴随的体重。
+   *  实秤（AFU-WL-TZ-A1，2026-12 固件）样本：
+   *    AC 29 02 00 01 D1 01 9F 01 80 69 37 B8 00 00 00 00 29 D6 0C
+   *  字节 2 = ADC 数（2），字节 4-7 = 两路 ADC（0x01D1 / 0x019F），
+   *  字节 9 = 锁定标志 0x80，字节 10-12 = 与 D5 同款的 base-0x68 三字节体重（79.8kg）。
+   *  旧解读（raw[9..12] 32 位 & 0x3FFFF）在该固件上会得到 14.26kg，仅作回退保留。
+   */
   function wrapperAdcWeight(u8) {
     if (u8.length < 13) return 0;
+    const w3 = u8[10];
+    if (w3 >= 0x68 && w3 <= 0x6e) {
+      const kg = ((w3 - 0x68) * 65536 + u8[11] * 256 + u8[12]) / 1000;
+      if (kg > 0 && kg <= 350) return kg;
+    }
     const enc =
       (u8[9] * 0x1000000) + (u8[10] * 0x10000) + (u8[11] * 0x100) + u8[12];
     return (enc & 0x3ffff) / 1000;

@@ -116,18 +116,6 @@
           <label for="profile-year" data-i18n="profile.birth">出生年份</label>
           <input id="profile-year" name="year" type="number" inputmode="numeric" min="1900" max="2026" step="1" data-i18n-placeholder="profile.placeholder.year" placeholder="如 1990" required>
         </div>
-        <div class="field">
-          <label for="adc-select" data-i18n="profile.adc">ADC 通道</label>
-          <select id="adc-select">
-            <option value="auto" data-i18n="profile.adcAuto">自动</option>
-            <option value="0">1</option>
-            <option value="1">2</option>
-            <option value="2">3</option>
-            <option value="3">4</option>
-            <option value="4">5</option>
-          </select>
-          <p class="field-note" data-i18n="profile.adcNote">秤会上报两路及以上 ADC（物理含义未确认）。与秤面显示差异大时，可逐路试比校准。</p>
-        </div>
         <button class="btn btn-primary" type="submit" data-i18n="profile.save">保存资料</button>
       </form>
     </section>

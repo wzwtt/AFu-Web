@@ -58,7 +58,6 @@
     historyBody: $('history-body'),
     btnShare: $('btn-share'),
     linkShortcut: $('link-shortcut'),
-    adcSelect: $('adc-select'),
     rawlogCount: $('rawlog-count'),
     btnExportRaw: $('btn-export-raw'),
     btnClearRaw: $('btn-clear-raw'),
@@ -73,8 +72,8 @@
     isStable: false,
     impedance: null,
     rawAdcs: [],
-    adcIndex: null,
-    adcPreference: null, // null=自动；否则用户指定 ADC 下标（0 基）
+    normalizedAdcs: [],
+    z250: null,
     hasSaved: false,
     saveTimer: null,
     profile: null,
@@ -305,8 +304,9 @@
         state.liveWeight = 0;
         state.isStable = false;
         state.impedance = null;
+        state.z250 = null;
         state.rawAdcs = [];
-        state.adcIndex = null;
+        state.normalizedAdcs = [];
         state.hasSaved = false;
         els.btnConnect.hidden = false;
         els.btnDisconnect.hidden = true;
@@ -358,8 +358,9 @@
         // 离秤：解锁下一次保存。
         state.hasSaved = false;
         state.impedance = null;
+        state.z250 = null;
         state.rawAdcs = [];
-        state.adcIndex = null;
+        state.normalizedAdcs = [];
       }
       // 诊断探针：D5 包内偶见疑似阻抗字段（BIA 未开始时为无效数据），只记录展示，绝不采用。
       if (packet.d5ProbeImpedance != null) {
@@ -374,21 +375,16 @@
       const weightForNorm = (packet.adcWeight > 0 ? packet.adcWeight : state.liveWeight) || 0;
       const normalized = P.normalizeImpedances(adcs, weightForNorm);
       state.rawAdcs = adcs;
-      const valid = normalized.map((v) => v >= 100 && v <= 1500);
-      // 先用用户指定 ADC（若有效），否则首个有效值。
-      let pick = -1;
-      if (state.adcPreference != null && valid[state.adcPreference]) {
-        pick = state.adcPreference;
-      } else {
-        pick = valid.findIndex(Boolean);
-      }
-      if (pick >= 0) {
-        state.impedance = normalized[pick];
-        state.adcIndex = pick;
+      state.normalizedAdcs = normalized;
+      // 双频归位：生理上 Z(50kHz) > Z(250kHz)，有效值中较大者为 z50。
+      const valid = normalized.filter((v) => v >= 100 && v <= 1500);
+      if (valid.length > 0) {
+        state.impedance = Math.max.apply(null, valid);
+        state.z250 = Math.min.apply(null, valid);
       } else {
         log(`D6 阻抗包无有效值（原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}），忽略`);
       }
-      log(`ADC 原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}，选用 #${pick >= 0 ? pick + 1 : '—'} = ${state.impedance != null ? state.impedance : '—'}`);
+      log(`ADC 原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}，Z50=${state.impedance != null ? state.impedance : '—'}，Z250=${state.z250 != null ? state.z250 : '—'}`);
       setLive(state.liveWeight, state.isStable, state.impedance);
       if (state.isStable && state.liveWeight > 0 && state.impedance != null) tryFinishMeasurement();
     } else if (packet.kind === 'history') {
@@ -418,6 +414,7 @@
     const profile = currentProfile();
     const comp = BIA.computeBodyComposition({
       weight: state.liveWeight,
+      adcs: state.normalizedAdcs && state.normalizedAdcs.length ? state.normalizedAdcs : null,
       impedance: state.impedance,
       heightCm: profile.heightCm,
       age: profile.age,
@@ -428,15 +425,18 @@
       date: new Date().toISOString(),
       weight: Math.round(state.liveWeight * 10) / 10,
       impedance: comp.impedance,
+      z50: comp.z50,
+      z250: comp.z250,
       bmi: comp.bmi,
       bodyFat: comp.bodyFat,
+      refBodyFat: comp.refBodyFat,
+      refAlgorithm: comp.refAlgorithm,
       leanMass: comp.leanMass,
       muscleMass: comp.muscleMass,
       boneMass: comp.boneMass,
       waterPercent: comp.waterPercent,
       proteinPercent: comp.proteinPercent,
       algorithm: comp.algorithm,
-      adcIndex: state.adcIndex,
       rawAdcs: state.rawAdcs,
     };
     state.history.unshift(rec);
@@ -445,7 +445,7 @@
     renderHistory();
     updateShareLink(rec);
     toast(rec.impedance != null ? t('toast.saved') : t('toast.fallback'));
-    log(`已保存：${rec.weight} kg，阻抗 ${rec.impedance != null ? rec.impedance : '无'}，算法 ${rec.algorithm}${rec.adcIndex != null ? `，ADC #${rec.adcIndex + 1}` : ''}`);
+    log(`已保存：${rec.weight} kg，Z50 ${rec.z50 != null ? rec.z50 : '无'}${rec.z250 != null ? ` / Z250 ${rec.z250}` : ''}，算法 ${rec.algorithm}，体脂 ${rec.bodyFat}%（文献参考 ${rec.refAlgorithm}：${rec.refBodyFat}%）`);
   }
 
   /* ---------- 结果展示 ---------- */
@@ -460,6 +460,13 @@
     }
     els.resultEmpty.hidden = true;
     els.resultNote.hidden = false;
+    if (rec.algorithm === 'xiaomi_s400_fw') {
+      els.resultNote.textContent = t('result.fwref', { ref: rec.refBodyFat });
+    } else if (rec.algorithm === 'segal_1988') {
+      els.resultNote.textContent = t('result.segal');
+    } else {
+      els.resultNote.textContent = t('result.estimates');
+    }
     const items = [
       ['metric.weight', rec.weight, t('unit.kg')],
       ['metric.bmi', rec.bmi, ''],
@@ -754,8 +761,9 @@
     }
     state.hasSaved = false;
     state.impedance = null;
+    state.z250 = null;
     state.rawAdcs = [];
-    state.adcIndex = null;
+    state.normalizedAdcs = [];
     log('—— 模拟测量开始 ——');
     const steps = [[66.9, false], [67.3, false], [67.4, false], [67.4, true]];
     let delay = 0;
@@ -768,7 +776,8 @@
     });
     delay += 700;
     setTimeout(() => {
-      const bytes = P.encodeImpedancePacket([500], 67.4);
+      // 双频模拟：Z50=500，Z250=460（低频恒大于高频）。
+      const bytes = P.encodeImpedancePacket([500, 460], 67.4);
       handlePacket(P.parsePacket(bytes), bytes, 'sim');
       toast(t('toast.demo'));
     }, delay);
@@ -780,23 +789,9 @@
     if (!Array.isArray(state.history)) state.history = [];
     state.rawLog = load(KEYS.rawlog, []);
     if (!Array.isArray(state.rawLog)) state.rawLog = [];
-    state.adcPreference = load(KEYS.adc, null);
-    if (state.adcPreference !== null && !(Number.isInteger(state.adcPreference) && state.adcPreference >= 0 && state.adcPreference <= 4)) {
-      state.adcPreference = null;
-    }
     initLanguage();
     initTheme();
     initProfile();
-
-    if (els.adcSelect) {
-      els.adcSelect.value = state.adcPreference == null ? 'auto' : String(state.adcPreference);
-      els.adcSelect.addEventListener('change', () => {
-        const v = els.adcSelect.value;
-        state.adcPreference = v === 'auto' ? null : Number(v);
-        save(KEYS.adc, state.adcPreference);
-        log(`ADC 通道选择：${v === 'auto' ? '自动（首个有效值）' : `#${Number(v) + 1}`}`);
-      });
-    }
 
     if (!ScaleLink.supported) {
       setStatus('status.unsupported');
