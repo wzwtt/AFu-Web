@@ -331,8 +331,9 @@
       } else if (err && (err.name === 'NotAllowedError')) {
         setStatus('status.denied');
       } else {
-        log(`连接失败：${(err && err.message) || err}`);
-        setStatus('status.idle');
+        const msg = (err && err.message) || String(err);
+        log(`连接失败：${msg}`);
+        setStatus('status.connectfail', { msg });
       }
       setStage('idle');
       els.btnConnect.hidden = false;
@@ -535,7 +536,10 @@
     };
     tools.appendChild(mkBtn('export.csv', 'btn-secondary', exportCsv));
     tools.appendChild(mkBtn('export.json', 'btn-secondary', exportJson));
-    tools.appendChild(mkBtn('history.clear', 'btn-danger', clearHistory));
+    const clearBtn = mkBtn('history.clear', 'btn-danger', (e) => {
+      armTwoStepConfirm(e.currentTarget, t('history.confirmClear2'), clearHistory);
+    });
+    tools.appendChild(clearBtn);
     wrap.appendChild(tools);
 
     const tableWrap = document.createElement('div');
@@ -598,12 +602,13 @@
       del.className = 'btn-icon';
       del.setAttribute('aria-label', `${t('history.del')} ${fmtDate(rec.date)}`);
       del.textContent = '×';
-      del.addEventListener('click', () => {
-        if (!window.confirm(t('history.confirmDel'))) return;
-        state.history = state.history.filter((r) => r.id !== rec.id);
-        save(KEYS.history, state.history);
-        renderHistory();
-        toast(t('toast.deleted'));
+      del.addEventListener('click', (e) => {
+        armTwoStepConfirm(e.currentTarget, t('history.confirmDel2'), () => {
+          state.history = state.history.filter((r) => r.id !== rec.id);
+          save(KEYS.history, state.history);
+          renderHistory();
+          toast(t('toast.deleted'));
+        });
       });
       tdDel.appendChild(del);
       tr.appendChild(tdDel);
@@ -660,8 +665,27 @@
     return svg;
   }
 
+  /* ---------- 页面内两步确认（不依赖原生 confirm：Flatpak 等沙箱浏览器会吞掉原生对话框） ---------- */
+  function armTwoStepConfirm(btn, armedText, action) {
+    if (btn.dataset.armed === '1') {
+      btn.dataset.armed = '';
+      action();
+      return;
+    }
+    btn.dataset.armed = '1';
+    btn.dataset.origText = btn.textContent;
+    btn.textContent = armedText;
+    btn.classList.add('btn-armed');
+    setTimeout(() => {
+      if (btn.isConnected && btn.dataset.armed === '1') {
+        btn.dataset.armed = '';
+        btn.textContent = btn.dataset.origText;
+        btn.classList.remove('btn-armed');
+      }
+    }, 4000);
+  }
+
   function clearHistory() {
-    if (!window.confirm(t('history.confirmClear'))) return;
     state.history = [];
     save(KEYS.history, state.history);
     renderHistory();

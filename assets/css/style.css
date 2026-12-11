@@ -336,6 +336,13 @@ main {
 .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
 .btn-danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .btn-danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+/* 两步确认的“已武装”状态：等待第二次点击执行 */
+.btn-armed, .btn-armed:hover {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+.btn-icon.btn-armed, .btn-icon.btn-armed:hover { color: #fff; }
 .btn[disabled] { opacity: 0.45; pointer-events: none; }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
