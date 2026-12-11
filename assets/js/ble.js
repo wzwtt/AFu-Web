@@ -16,6 +16,7 @@
       this.onNotify = null; // (packet, rawBytes) => void
       this.onState = null; // (state: 'idle'|'connecting'|'connected'|'disconnected') => void
       this.onLog = null; // (message) => void
+      this.onTx = null; // (bytes: Uint8Array) => void —— 写入 FFB1 的原始帧回调（供 dump）
     }
 
     static get supported() {
@@ -70,6 +71,7 @@
       const cmd = P.profileCommand(profile);
       try {
         await this.writeChar.writeValue(cmd);
+        if (this.onTx) this.onTx(cmd);
         this.onLog && this.onLog(`D0 用户资料命令已写入 FFB1：${P.toHex(cmd)}`);
         return true;
       } catch (e) {

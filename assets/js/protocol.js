@@ -36,7 +36,12 @@
     return kg > 0 && kg <= 350 ? kg : 0;
   }
 
-  /** 0xAC 包装帧 D5 包内辅助阻抗（字节 8-9 大端；0x0000 / 0xFFFF 表示未测得）。 */
+  /*
+   * 重要（实秤教训）：D5 体重包的字节 8-9 在秤自身 BIA 尚未开始/未完成时是无效字段
+   * （实测会落入 100-1500 区间被误当阻抗，导致荒谬的体脂估算）。
+   * 与 WeighTrace 的实时路径一致：阻抗只从 D6 包获取，D5 的任何字节都不用于阻抗估算。
+   * wrapperImpedance 仅保留为“兼容解码探针”，供诊断显示，不参与估算链路。
+   */
   function wrapperImpedance(u8) {
     if (u8.length < 10) return null;
     const hi = u8[8];
@@ -88,15 +93,15 @@
       kind: 'weight',
       weight,
       stable: status >= 0x02 && weight > 0,
-      impedance: null,
+      impedance: null, // 阻抗只从 D6 获取；短帧 offset+8/9 同样不可靠
     };
-    // 阻抗优先取 offset+8/+9（大端）。
+    // 解码探针：仅诊断显示，不参与估算。
     if (u8.length - off >= 10) {
       const h = u8[off + 8];
       const l = u8[off + 9];
       if ((h !== 0 || l !== 0) && (h !== 0xff || l !== 0xff) && h > 0) {
         const v = (h << 8) | l;
-        if (v >= 100 && v <= 1500) out.impedance = v;
+        if (v >= 100 && v <= 1500) out.d5ProbeImpedance = v;
       }
     }
     return out;
@@ -126,7 +131,9 @@
       if (kind === 'weight') {
         out.weight = wrapperWeight(u8);
         out.stable = u8[6] === 0x02 && out.weight > 0;
-        out.impedance = wrapperImpedance(u8);
+        // 阻抗仅作解码探针展示（d5ProbeImpedance），不进入估算链路（见上方注释）。
+        out.d5ProbeImpedance = wrapperImpedance(u8);
+        out.impedance = null;
       }
       if (kind === 'impedance') {
         out.adcs = wrapperAdcs(u8);
@@ -144,10 +151,7 @@
       if (kind === 'weight') {
         out.weight = (payload & 0x3ffff) / 1000;
         out.stable = (payload & 0x80000000) !== 0 && out.weight > 0;
-        if (u8.length >= 7) {
-          const v = u8[5] | (u8[6] << 8);
-          if (v >= 100 && v <= 1500) out.impedance = v;
-        }
+        out.impedance = null; // 阻抗只从 D6 获取（见 wrapperImpedance 注释）
       }
       if (kind === 'impedance' && u8.length >= 3) {
         out.adcs = [(u8[1] << 8) | u8[2]];

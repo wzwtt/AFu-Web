@@ -85,6 +85,15 @@
         <pre class="debug-log" id="debug-log" aria-label="调试日志"></pre>
         <button id="btn-clear-log" class="btn btn-secondary" type="button" data-i18n="debug.clear">清除日志</button>
       </details>
+
+      <details class="debug">
+        <summary><span data-i18n="debug.rawlog">原始蓝牙数据</span> <span class="rawlog-count" id="rawlog-count"></span></summary>
+        <p class="debug-note" data-i18n="debug.rawnote">记录每一帧 FFB2 通知与 FFB1 写入的原始十六进制字节（含时间戳与解析类型），保存在本机。复现问题时请导出发回分析。</p>
+        <div class="rawlog-actions">
+          <button id="btn-export-raw" class="btn btn-secondary" type="button" data-i18n="debug.exportRaw">导出原始数据（JSON）</button>
+          <button id="btn-clear-raw" class="btn btn-danger" type="button" data-i18n="debug.clearRaw">清空原始数据</button>
+        </div>
+      </details>
     </section>
 
     <!-- 个人资料 -->
@@ -106,6 +115,18 @@
         <div class="field">
           <label for="profile-year" data-i18n="profile.birth">出生年份</label>
           <input id="profile-year" name="year" type="number" inputmode="numeric" min="1900" max="2026" step="1" data-i18n-placeholder="profile.placeholder.year" placeholder="如 1990" required>
+        </div>
+        <div class="field">
+          <label for="adc-select" data-i18n="profile.adc">ADC 通道</label>
+          <select id="adc-select">
+            <option value="auto" data-i18n="profile.adcAuto">自动</option>
+            <option value="0">1</option>
+            <option value="1">2</option>
+            <option value="2">3</option>
+            <option value="3">4</option>
+            <option value="4">5</option>
+          </select>
+          <p class="field-note" data-i18n="profile.adcNote">秤会上报两路及以上 ADC（物理含义未确认）。与秤面显示差异大时，可逐路试比校准。</p>
         </div>
         <button class="btn btn-primary" type="submit" data-i18n="profile.save">保存资料</button>
       </form>

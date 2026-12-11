@@ -16,6 +16,8 @@
     history: 'afu.history.v1',
     lang: 'afu.lang',
     theme: 'afu.theme',
+    adc: 'afu.adc.v1',
+    rawlog: 'afu.rawlog.v1',
   };
   function load(key, fallback) {
     try {
@@ -56,6 +58,10 @@
     historyBody: $('history-body'),
     btnShare: $('btn-share'),
     linkShortcut: $('link-shortcut'),
+    adcSelect: $('adc-select'),
+    rawlogCount: $('rawlog-count'),
+    btnExportRaw: $('btn-export-raw'),
+    btnClearRaw: $('btn-clear-raw'),
     toast: $('toast'),
   };
 
@@ -68,11 +74,16 @@
     impedance: null,
     rawAdcs: [],
     adcIndex: null,
+    adcPreference: null, // null=自动；否则用户指定 ADC 下标（0 基）
     hasSaved: false,
     saveTimer: null,
     profile: null,
     history: [],
+    rawLog: [],
+    rawLogSaveTimer: null,
   };
+
+  const RAWLOG_LIMIT = 800;
 
   let toastTimer = null;
   function toast(msg) {
@@ -88,6 +99,62 @@
     els.debugLog.textContent = (els.debugLog.textContent + line).split('\n')
       .slice(-200).join('\n');
     els.debugLog.scrollTop = els.debugLog.scrollHeight;
+  }
+
+  /* ---------- 原始蓝牙数据 dump ---------- */
+  /**
+   * 记录一帧原始收发数据（环形缓冲，持久化到 localStorage）。
+   * @param {'rx'|'tx'} dir 方向（rx=FFB2 通知，tx=写入 FFB1）
+   * @param {Uint8Array} bytes 原始字节
+   * @param {string|null} kind 解析出的包类型（无法解析记 null）
+   * @param {string} source 'ble'=真实蓝牙 / 'sim'=页面内模拟注入
+   */
+  function recordRaw(dir, bytes, kind, source) {
+    if (!bytes) return;
+    const entry = {
+      t: Date.now(),
+      dir,
+      hex: P.toHex(bytes),
+      len: bytes.length,
+      kind: kind == null ? null : kind,
+      src: source,
+    };
+    state.rawLog.push(entry);
+    if (state.rawLog.length > RAWLOG_LIMIT) {
+      state.rawLog.splice(0, state.rawLog.length - RAWLOG_LIMIT);
+    }
+    updateRawlogUI();
+    clearTimeout(state.rawLogSaveTimer);
+    state.rawLogSaveTimer = setTimeout(() => {
+      save(KEYS.rawlog, state.rawLog);
+    }, 400);
+  }
+
+  function updateRawlogUI() {
+    if (els.rawlogCount) {
+      els.rawlogCount.textContent = t('debug.rawcount', { n: state.rawLog.length });
+    }
+  }
+
+  function exportRawLog() {
+    if (!state.rawLog.length) {
+      toast(t('debug.rawempty'));
+      return;
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      device: state.link && state.link.device ? (state.link.device.name || null) : null,
+      protocol: { service: 'FFB0', notify: 'FFB2', write: 'FFB1' },
+      entries: state.rawLog,
+    };
+    download(`afu-raw-dump-${Date.now()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    toast(t('debug.rawexported'));
+  }
+
+  function clearRawLog() {
+    state.rawLog = [];
+    save(KEYS.rawlog, state.rawLog);
+    updateRawlogUI();
   }
 
   /* ---------- 语言 / 主题 ---------- */
@@ -251,8 +318,9 @@
         setStage('connecting');
       }
     };
-    link.onNotify = handlePacket;
+    link.onNotify = (packet, bytes) => handlePacket(packet, bytes, 'ble');
     link.onLog = log;
+    link.onTx = (bytes) => recordRaw('tx', bytes, null, 'ble');
     state.link = link;
     try {
       await link.connect();
@@ -273,8 +341,12 @@
   }
 
   /* ---------- 报文处理（真实与模拟共用） ---------- */
-  function handlePacket(packet, bytes) {
-    if (bytes) log(`RX ${P.toHex(bytes)}`);
+  function handlePacket(packet, bytes, source) {
+    const src = source || 'ble';
+    if (bytes) {
+      log(`RX ${P.toHex(bytes)}`);
+      recordRaw('rx', bytes, packet ? packet.kind : null, src);
+    }
     if (!packet) { log('无法解析的帧'); return; }
 
     if (packet.kind === 'weight') {
@@ -289,8 +361,9 @@
         state.rawAdcs = [];
         state.adcIndex = null;
       }
-      if (packet.impedance != null && state.impedance == null) {
-        state.impedance = packet.impedance;
+      // 诊断探针：D5 包内偶见疑似阻抗字段（BIA 未开始时为无效数据），只记录展示，绝不采用。
+      if (packet.d5ProbeImpedance != null) {
+        log(`D5 探针字节 8-9 = 0x${packet.d5ProbeImpedance.toString(16)}（不采用：BIA 未开始时为无效字段）`);
       }
       setLive(w, stable, state.impedance);
       setStage(stable ? 'stable' : 'measuring');
@@ -301,14 +374,23 @@
       const weightForNorm = (packet.adcWeight > 0 ? packet.adcWeight : state.liveWeight) || 0;
       const normalized = P.normalizeImpedances(adcs, weightForNorm);
       state.rawAdcs = adcs;
-      const pick = normalized.findIndex((v) => v >= 100 && v <= 1500);
+      const valid = normalized.map((v) => v >= 100 && v <= 1500);
+      // 先用用户指定 ADC（若有效），否则首个有效值。
+      let pick = -1;
+      if (state.adcPreference != null && valid[state.adcPreference]) {
+        pick = state.adcPreference;
+      } else {
+        pick = valid.findIndex(Boolean);
+      }
       if (pick >= 0) {
         state.impedance = normalized[pick];
         state.adcIndex = pick;
+      } else {
+        log(`D6 阻抗包无有效值（原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}），忽略`);
       }
-      log(`ADC 原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}，选用 #${pick + 1 || '—'} = ${state.impedance}`);
+      log(`ADC 原始 ${adcs.join(', ')} → 归一化 ${normalized.join(', ')}，选用 #${pick >= 0 ? pick + 1 : '—'} = ${state.impedance != null ? state.impedance : '—'}`);
       setLive(state.liveWeight, state.isStable, state.impedance);
-      if (state.isStable && state.liveWeight > 0) tryFinishMeasurement();
+      if (state.isStable && state.liveWeight > 0 && state.impedance != null) tryFinishMeasurement();
     } else if (packet.kind === 'history') {
       log('历史包 D8：暂不导入');
     }
@@ -320,13 +402,14 @@
       finishMeasurement();
       return;
     }
-    // 已稳定但还没等到 D6 阻抗（穿袜等）：最多等 4 秒，仍无则用回退公式保存体重。
+    // 已稳定但未等到 D6 阻抗（穿袜/D0 未被接受）：提示等待，最多 8 秒后以回退公式保存体重。
+    setStatus('status.waitimp');
     clearTimeout(state.saveTimer);
     state.saveTimer = setTimeout(() => {
       if (!state.hasSaved && state.isStable && state.liveWeight > 0) {
         finishMeasurement();
       }
-    }, 4000);
+    }, 8000);
   }
 
   function finishMeasurement() {
@@ -361,8 +444,8 @@
     renderMetrics(rec);
     renderHistory();
     updateShareLink(rec);
-    toast(t('toast.saved'));
-    log(`已保存：${rec.weight} kg，阻抗 ${rec.impedance != null ? rec.impedance : '无'}，算法 ${rec.algorithm}`);
+    toast(rec.impedance != null ? t('toast.saved') : t('toast.fallback'));
+    log(`已保存：${rec.weight} kg，阻抗 ${rec.impedance != null ? rec.impedance : '无'}，算法 ${rec.algorithm}${rec.adcIndex != null ? `，ADC #${rec.adcIndex + 1}` : ''}`);
   }
 
   /* ---------- 结果展示 ---------- */
@@ -680,13 +763,13 @@
       delay += 500;
       setTimeout(() => {
         const bytes = P.encodeWeightPacket(w, stable, null);
-        handlePacket(P.parsePacket(bytes), bytes);
+        handlePacket(P.parsePacket(bytes), bytes, 'sim');
       }, delay);
     });
     delay += 700;
     setTimeout(() => {
       const bytes = P.encodeImpedancePacket([500], 67.4);
-      handlePacket(P.parsePacket(bytes), bytes);
+      handlePacket(P.parsePacket(bytes), bytes, 'sim');
       toast(t('toast.demo'));
     }, delay);
   }
@@ -695,9 +778,25 @@
   function init() {
     state.history = load(KEYS.history, []);
     if (!Array.isArray(state.history)) state.history = [];
+    state.rawLog = load(KEYS.rawlog, []);
+    if (!Array.isArray(state.rawLog)) state.rawLog = [];
+    state.adcPreference = load(KEYS.adc, null);
+    if (state.adcPreference !== null && !(Number.isInteger(state.adcPreference) && state.adcPreference >= 0 && state.adcPreference <= 4)) {
+      state.adcPreference = null;
+    }
     initLanguage();
     initTheme();
     initProfile();
+
+    if (els.adcSelect) {
+      els.adcSelect.value = state.adcPreference == null ? 'auto' : String(state.adcPreference);
+      els.adcSelect.addEventListener('change', () => {
+        const v = els.adcSelect.value;
+        state.adcPreference = v === 'auto' ? null : Number(v);
+        save(KEYS.adc, state.adcPreference);
+        log(`ADC 通道选择：${v === 'auto' ? '自动（首个有效值）' : `#${Number(v) + 1}`}`);
+      });
+    }
 
     if (!ScaleLink.supported) {
       setStatus('status.unsupported');
@@ -718,12 +817,15 @@
     els.btnClearLog.addEventListener('click', () => {
       els.debugLog.textContent = '';
     });
+    if (els.btnExportRaw) els.btnExportRaw.addEventListener('click', exportRawLog);
+    if (els.btnClearRaw) els.btnClearRaw.addEventListener('click', clearRawLog);
 
     renderHistory();
     renderMetrics(state.history[0]);
     updateShareLink(state.history[0]);
+    updateRawlogUI();
 
-    log('应用初始化完成。协议：FFB0 / FFB2 通知 / FFB1 写入。');
+    log('应用初始化完成。协议：FFB0 / FFB2 通知 / FFB1 写入；阻抗仅取自 D6 包。');
   }
 
   window.addEventListener('DOMContentLoaded', init);
