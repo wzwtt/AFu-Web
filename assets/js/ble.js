@@ -77,6 +77,7 @@
      *  - promise 永不 resolve（Flatpak/portal 环境已知问题）→ 20 秒超时兜底。
      */
     async gattConnectWithRetry(device, attempts) {
+      const log = (m) => this.onLog && this.onLog(m);
       const TIMEOUT_MS = 20000;
       for (let i = 1; i <= attempts; i++) {
         try {
